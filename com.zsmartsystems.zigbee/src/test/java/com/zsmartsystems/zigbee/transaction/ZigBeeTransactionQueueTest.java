@@ -127,6 +127,45 @@ public class ZigBeeTransactionQueueTest {
     }
 
     @Test
+    public void testCancelQueuedTransaction() {
+        ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName");
+        queue.setProfile(new ZigBeeTransactionProfile(0, 1, 0));
+
+        ZigBeeTransaction transaction1 = new ZigBeeTransaction(mock(ZigBeeTransactionManager.class),
+                mock(ZigBeeCommand.class), mock(ZigBeeTransactionMatcher.class));
+        ZigBeeTransaction transaction2 = new ZigBeeTransaction(mock(ZigBeeTransactionManager.class),
+                mock(ZigBeeCommand.class), mock(ZigBeeTransactionMatcher.class));
+        queue.addToQueue(transaction1);
+        queue.addToQueue(transaction2);
+        assertEquals(2, queue.size());
+
+        // Cancel the first transaction before it is released - it must be removed from the queue
+        queue.transactionComplete(transaction1, TransactionState.CANCELLED);
+        assertEquals(1, queue.size());
+        assertEquals(transaction2, queue.getTransaction());
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test
+    public void testCancelledTransactionNotReleased() {
+        ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName");
+        queue.setProfile(new ZigBeeTransactionProfile(0, 1, 0));
+
+        ZigBeeTransaction transaction1 = new ZigBeeTransaction(mock(ZigBeeTransactionManager.class),
+                mock(ZigBeeCommand.class), mock(ZigBeeTransactionMatcher.class));
+        ZigBeeTransaction transaction2 = new ZigBeeTransaction(mock(ZigBeeTransactionManager.class),
+                mock(ZigBeeCommand.class), mock(ZigBeeTransactionMatcher.class));
+        queue.addToQueue(transaction1);
+        queue.addToQueue(transaction2);
+
+        // Cancel the first transaction without the queue being notified yet, as happens if the cancel races with
+        // the transaction manager sending the next transaction. The cancelled transaction must not be released.
+        transaction1.cancel();
+        assertEquals(transaction2, queue.getTransaction());
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test
     public void testRewriteTransactions() {
         ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName", null);
         int oldAddress = 1;

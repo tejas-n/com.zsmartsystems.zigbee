@@ -383,6 +383,80 @@ public class ZigBeeTransactionManagerTest {
     }
 
     @Test
+    public void cancelledQueuedTransactionIsNotSent() {
+        // A transaction cancelled while waiting in a node queue must be removed from the queue and never sent
+        ZigBeeNetworkManager networkManager = Mockito.mock(ZigBeeNetworkManager.class);
+        Mockito.when(networkManager.getNotificationService()).thenReturn(new NotificationService());
+        ZigBeeTransactionManager transactionManager = new ZigBeeTransactionManager(networkManager);
+        transactionManager.setDefaultProfile(new ZigBeeTransactionProfile(0, 1, 0));
+
+        addNonSleepyNode(networkManager, 111, "1111111111111111");
+
+        ZigBeeTransactionMatcher responseMatcher = Mockito.mock(ZigBeeTransactionMatcher.class);
+
+        ZigBeeCommand command1 = getCommand(111);
+        Mockito.when(command1.getTransactionId()).thenReturn(1);
+        transactionManager.sendTransaction(command1, responseMatcher);
+        Mockito.verify(networkManager, Mockito.times(1)).sendCommand(command1);
+
+        // The node queue only releases one transaction at a time, so this waits behind command1
+        ZigBeeCommand command2 = getCommand(111);
+        Mockito.when(command2.getTransactionId()).thenReturn(2);
+        Future<CommandResult> future2 = transactionManager.sendTransaction(command2, responseMatcher);
+        Mockito.verify(networkManager, Mockito.never()).sendCommand(command2);
+
+        assertTrue(future2.cancel(true));
+        assertEquals(0, transactionManager.getQueue(new IeeeAddress("1111111111111111")).size());
+
+        ZigBeeCommand command3 = getCommand(111);
+        Mockito.when(command3.getTransactionId()).thenReturn(3);
+        transactionManager.sendTransaction(command3, responseMatcher);
+
+        // Complete command1 - command3 is next in line, and the cancelled command2 is never sent
+        transactionManager.receiveCommandState(1, ZigBeeTransportProgressState.TX_ACK);
+        Mockito.verify(networkManager, Mockito.timeout(TIMEOUT).times(1)).sendCommand(command3);
+        Mockito.verify(networkManager, Mockito.never()).sendCommand(command2);
+
+        transactionManager.shutdown();
+    }
+
+    @Test
+    public void cancelledRetryIsNotSent() {
+        // A failed transaction waiting in the queue to be retried must not be sent again once it is cancelled
+        ZigBeeNetworkManager networkManager = Mockito.mock(ZigBeeNetworkManager.class);
+        Mockito.when(networkManager.getNotificationService()).thenReturn(new NotificationService());
+        ZigBeeTransactionManager transactionManager = new ZigBeeTransactionManager(networkManager);
+        // Allow retries, and use a long inter-transaction delay so the retry is held in the queue
+        transactionManager.setDefaultProfile(new ZigBeeTransactionProfile(3, 1, 1000));
+
+        addNonSleepyNode(networkManager, 111, "1111111111111111");
+        IeeeAddress address = new IeeeAddress("1111111111111111");
+
+        ZigBeeTransactionMatcher responseMatcher = Mockito.mock(ZigBeeTransactionMatcher.class);
+
+        ZigBeeCommand command1 = getCommand(111);
+        Mockito.when(command1.getTransactionId()).thenReturn(1);
+        Future<CommandResult> future1 = transactionManager.sendTransaction(command1, responseMatcher);
+        Mockito.verify(networkManager, Mockito.times(1)).sendCommand(command1);
+
+        // Fail the transaction - it is requeued for a retry
+        transactionManager.receiveCommandState(1, ZigBeeTransportProgressState.TX_NAK);
+        await().atMost(TIMEOUT, TimeUnit.MILLISECONDS).until(() -> transactionManager.getQueue(address).size() == 1);
+
+        assertTrue(future1.cancel(true));
+        assertEquals(0, transactionManager.getQueue(address).size());
+
+        // The next command is sent once the delay expires, and the cancelled retry is never sent
+        ZigBeeCommand command2 = getCommand(111);
+        Mockito.when(command2.getTransactionId()).thenReturn(2);
+        transactionManager.sendTransaction(command2, responseMatcher);
+        Mockito.verify(networkManager, Mockito.timeout(TIMEOUT).times(1)).sendCommand(command2);
+        Mockito.verify(networkManager, Mockito.times(1)).sendCommand(command1);
+
+        transactionManager.shutdown();
+    }
+
+    @Test
     public void testNodeUpdate() {
         // This test sets the max sleepy transactions to 2,
         // then fills the queue with 3 frames and makes sure only 2 are sent

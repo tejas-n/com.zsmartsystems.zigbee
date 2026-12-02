@@ -125,7 +125,7 @@ public class ZigBeeTransaction {
     /**
      * The current state of the transaction
      */
-    private TransactionState state = TransactionState.WAITING;
+    private volatile TransactionState state = TransactionState.WAITING;
 
     /**
      * In the event that the application level response is received before the transport response, we need to remember
@@ -233,6 +233,15 @@ public class ZigBeeTransaction {
      */
     protected ZigBeeAddress getDestinationAddress() {
         return command.getDestinationAddress();
+    }
+
+    /**
+     * Checks if the transaction has been cancelled
+     *
+     * @return true if the transaction has been cancelled
+     */
+    protected boolean isCancelled() {
+        return state == TransactionState.CANCELLED;
     }
 
     /**

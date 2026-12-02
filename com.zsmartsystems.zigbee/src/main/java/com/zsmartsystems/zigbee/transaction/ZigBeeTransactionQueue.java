@@ -251,6 +251,13 @@ public class ZigBeeTransactionQueue {
             return null;
         }
         ZigBeeTransaction transaction = queue.poll();
+        // Skip any transactions that were cancelled while waiting to be released
+        while (transaction != null && transaction.isCancelled()) {
+            transaction = queue.poll();
+        }
+        if (transaction == null) {
+            return null;
+        }
         outstandingTransactions.add(transaction);
         nextReleaseTime = System.currentTimeMillis() + profile.getInterTransactionDelay();
 
@@ -286,10 +293,11 @@ public class ZigBeeTransactionQueue {
     }
 
     /**
-     * Notification that a previously released transaction has been completed.
+     * Notification that a transaction has been completed.
      * <p>
      * This is called from the transaction manager when the transaction completes (either successfully, or
-     * unsuccessfully).
+     * unsuccessfully). If the transaction has not been released yet (e.g. it was cancelled while queued), it is
+     * removed from the queue so it is never sent.
      * <p>
      * If the transaction has {@link TransactionState#FAILED}, it will be requeued if it has not exceeded the allowable
      * number of retries.
@@ -306,8 +314,11 @@ public class ZigBeeTransactionQueue {
         }
 
         if (!outstandingTransactions.remove(transaction)) {
-            logger.debug("{}: transactionComplete but not outstanding, state={}, outstanding={}", queueName, state,
-                    outstandingTransactions.size());
+            // The transaction has not been released yet (e.g. it was cancelled while queued) - remove it so it is
+            // not sent later
+            boolean removed = queue.remove(transaction);
+            logger.debug("{}: transactionComplete but not outstanding, state={}, removedFromQueue={}, outstanding={}",
+                    queueName, state, removed, outstandingTransactions.size());
             transaction.cancel();
             return;
         }
